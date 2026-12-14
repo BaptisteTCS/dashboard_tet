@@ -71,8 +71,8 @@ class Source:
         """Part du texte retrouvée dans le document, de 0 à 1.
 
         Les passages séparés par « ; » ou un retour à la ligne sont jugés à part,
-        de même que les deux côtés de « Colonne : valeur », car ils ne se suivent
-        pas forcément dans le document.
+        de même que les phrases, les parenthèses et les deux côtés de « Colonne : valeur »,
+        car ils ne se suivent pas forcément dans le document.
         """
         passages = [p for p in re.split(r"[;\n]", cell_text(value)) if compacter(p)]
         longueur = sum(len(compacter(p)) for p in passages)
@@ -81,11 +81,17 @@ class Source:
         total = 0.0
         for passage in passages:
             part = self._part_retrouvee(passage)
-            colonne, deux_points, valeur = passage.partition(":")
-            if part < 1 and deux_points:
-                part = max(part, min(self._part_retrouvee(colonne), self._part_retrouvee(valeur)))
+            if part < 1:
+                morceaux = [m for m in re.split(r"\.\s+|[()]", passage) if compacter(m)]
+                par_morceaux = sum(self._part_colonne(m) * len(compacter(m)) for m in morceaux)
+                part = max(part, par_morceaux / len(compacter(passage)))
             total += part * len(compacter(passage))
         return total / longueur
+
+    def _part_colonne(self, value) -> float:
+        colonne, deux_points, valeur = value.partition(":")
+        separees = min(self._part_retrouvee(colonne), self._part_retrouvee(valeur)) if deux_points else 0.0
+        return max(self._part_retrouvee(value), separees)
 
     def occurrences(self, value) -> int:
         return self.compact.count(compacter(value))
@@ -129,6 +135,15 @@ def _cle_repere(repere: str) -> tuple[str, tuple[int, ...]]:
     return lettres, tuple(int(n) for n in re.findall(r"\d+", repere))
 
 
+def _cles_regroupees(repere: str) -> set[tuple]:
+    """Une fiche peut couvrir plusieurs numéros : « GST 3 - GST 4 », « GST 3 et 4 »."""
+    parties = re.split(r"\s+(?:-|–|et|&|\+)\s+|\s*[/,;]\s*", repere)
+    if len(parties) < 2 or not all(re.search(r"\d", p) for p in parties):
+        return set()
+    lettres = _cle_repere(parties[0])[0]
+    return {(_cle_repere(p)[0] or lettres, _cle_repere(p)[1]) for p in parties}
+
+
 def _regex_repere(repere: str) -> re.Pattern:
     """Motif des repères de même forme, en début de ligne."""
     morceaux = []
@@ -144,7 +159,8 @@ def _regex_repere(repere: str) -> re.Pattern:
         # Numéro seul : il doit introduire un titre, pas un montant ou une date.
         motif += r"[.):\s–-]+(?=[A-ZÀ-Ý])"
         return re.compile(rf"^[ \t|]*(?P<r>{motif})", re.M)
-    return re.compile(rf"^[ \t|]*(?P<r>{motif})(?![.\-]?\d)", re.M | re.I)
+    # « GST 65 032 € » est une part de financement, pas la fiche GST 65.
+    return re.compile(rf"^[ \t|]*(?P<r>{motif})(?![.\-]?\d|[ \u00a0\u202f]\d{{3}}(?!\d)|\s*[kKmM]?€)", re.M | re.I)
 
 
 def reperes_manquants(source: Source, fiches: list[dict]) -> list[tuple[str, int]]:
@@ -159,7 +175,7 @@ def reperes_manquants(source: Source, fiches: list[dict]) -> list[tuple[str, int
         if re.search(r"\d", f.get("repere") or ""):
             lettres, nombres = _cle_repere(f["repere"])
             formes.setdefault((lettres, len(nombres)), []).append(f["repere"])
-            connus.add((lettres, nombres))
+            connus |= {(lettres, nombres)} | _cles_regroupees(f["repere"])
     # « 1.2 » peut aussi être le numéro d'un axe ou d'un sous-axe.
     for f in fiches:
         for libelle in {f.get("axe") or "", f.get("sous-axe") or ""}:

@@ -15,7 +15,7 @@ import re
 
 import pandas as pd
 
-from utils.import_plan_prompts import STATUTS, build_fiches_prompt, build_sommaire_prompt
+from utils.import_plan_prompts import STATUTS, build_fiches_prompt, build_sommaire_prompt, numbering_mode
 from utils.import_plan_rows import COL_SOUS_ACTION, cell_text, dedupe_sous_actions
 
 CHAMPS_FICHE = (
@@ -28,6 +28,8 @@ COL_PAGES = "pages source"
 MAX_ACTIONS_PAR_LOT = 5
 MAX_CARACTERES_PAR_LOT = 45_000
 MAX_LOTS_EN_PARALLELE = 8
+# Un lot répond d'habitude en moins d'une minute, mais un appel reste parfois bloqué plusieurs minutes.
+RELANCE_APRES_S = 90
 
 _REPERE_BLOC = re.compile(r"^\[\[(?:Page|Bloc) (\d+)\]\]\s*$", re.M)
 
@@ -78,6 +80,25 @@ async def demander_json(demander, prompt: str, cle: str) -> dict:
     raise RuntimeError(f"Réponse de l'IA inutilisable après 2 essais : {erreur}")
 
 
+async def relancer_si_lent(creer, delai: float | None = None):
+    """Au-delà du délai, refait la demande en parallèle et garde la première réponse valable."""
+    taches = {asyncio.ensure_future(creer())}
+    try:
+        finies, _ = await asyncio.wait(taches, timeout=RELANCE_APRES_S if delai is None else delai)
+        if not finies:
+            taches.add(asyncio.ensure_future(creer()))
+        attente = set(taches)
+        while True:
+            finies, attente = await asyncio.wait(attente, return_when=asyncio.FIRST_COMPLETED)
+            reussie = next((t for t in finies if t.exception() is None), None)
+            if reussie or not attente:
+                return (reussie or next(iter(finies))).result()
+    finally:
+        for tache in taches:
+            tache.cancel()
+        await asyncio.gather(*taches, return_exceptions=True)
+
+
 def _entier(value) -> int | None:
     match = re.search(r"\d+", str(value))
     return int(match.group()) if match else None
@@ -126,6 +147,14 @@ def nettoyer_sous_actions(value) -> list[dict]:
     return [propres[t] for t in dedupe_sous_actions(list(propres))]
 
 
+def titre_avec_repere(titre: str, repere: str) -> str:
+    """Remet le numéro que le document donne ailleurs que dans le titre, par exemple dans un tableau récapitulatif."""
+    serre_repere, serre_titre = (re.sub(r"\W", "", x).casefold() for x in (repere, titre))
+    if not re.search(r"\d", repere) or serre_repere in serre_titre:
+        return titre
+    return f"{repere} {titre}"
+
+
 def nettoyer_fiche(brut: dict) -> dict:
     fiche = {champ: cell_text(brut.get(champ)) for champ in CHAMPS_FICHE}
     fiche["statut"] = nettoyer_statut(fiche["statut"])
@@ -147,11 +176,12 @@ async def extraire_sommaire(demander, settings: dict, texte: str) -> list[dict]:
             debut = fin = None
         elif fin not in blocs or fin < debut:
             fin = debut
+        titre, repere = cell_text(brut.get("titre")), cell_text(brut.get("repere"))
         actions.append({
             "axe": cell_text(brut.get("axe")),
             "sous-axe": cell_text(brut.get("sous-axe")) if settings.get("avec_sous_axes", True) else "",
-            "titre": cell_text(brut.get("titre")),
-            "repere": cell_text(brut.get("repere")),
+            "titre": titre if numbering_mode(settings) == "auto" else titre_avec_repere(titre, repere),
+            "repere": repere,
             "debut": debut,
             "fin": fin,
         })
@@ -214,7 +244,8 @@ async def extraire_fiches(demander, settings: dict, texte: str, actions: list[di
         )
         extrait = marquer_blocs([(n, blocs[n]) for n in lot["blocs"]], nom)
         async with semaphore:
-            data = await demander_json(demander, build_fiches_prompt(settings, liste, extrait), "fiches")
+            prompt = build_fiches_prompt(settings, liste, extrait)
+            data = await relancer_si_lent(lambda: demander_json(demander, prompt, "fiches"))
         for brut in data["fiches"]:
             fiche = demandees.get(_entier(brut.get("id"))) if isinstance(brut, dict) else None
             if fiche is not None and not fiche["extraite"]:

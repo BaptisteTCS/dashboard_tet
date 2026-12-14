@@ -162,6 +162,56 @@ def test_budget_en_milliers_reconnu():
     assert introuvable == {"160000": False, "160": True, "35000": False, "9000": True}
 
 
+def test_part_de_financement_n_est_pas_un_numero():
+    texte = extraction.marquer_blocs([(1, "GST 1 Eau\nGST 2 Air\nGST 3 Sol\nGST 65 032 €\nGST 45 000€ 50%\nGST 90€\nGST 4 2026 Forage")])
+    assert [r for r, _ in controls.reperes_manquants(controls.Source(texte), _fiches())] == ["GST 4"]
+
+
+def test_fiche_commune_a_deux_numeros():
+    texte = extraction.marquer_blocs([(1, "GST 1 Eau\nGST 2 Air\nGST 3 Sol\nGST 4 Riviere\nGST 5 Mer\nGST 6 Lac")])
+    source = controls.Source(texte)
+    fiches = [*_fiches(), {**_fiches()[0], "repere": "GST 4 - GST 5"}]
+    assert [r for r, _ in controls.reperes_manquants(source, fiches)] == ["GST 6"]
+    assert controls.reperes_manquants(source, [*fiches[:3], {**fiches[0], "repere": "GST 4, 5 et 6"}]) == []
+
+
+def test_numero_remis_dans_le_titre():
+    cas = {("Audit", "GST 20"): "GST 20 Audit", ("GST 2 Techniciens", "GST 2"): "GST 2 Techniciens",
+           ("Fiche action n° 1.1 - Isoler", "Fiche Action n°1.1"): "Fiche action n° 1.1 - Isoler",
+           ("Cour d’école", "Cavalaire"): "Cour d’école", ("Audit", ""): "Audit"}
+    assert {c: extraction.titre_avec_repere(*c) for c in cas} == cas
+
+
+def test_appel_bloque_relance():
+    durees, annules = [5, 0.01], []
+
+    async def creer():
+        duree = durees.pop(0)
+        try:
+            await asyncio.sleep(duree)
+        except asyncio.CancelledError:
+            annules.append(duree)
+            raise
+        return duree
+
+    assert asyncio.run(extraction.relancer_si_lent(creer, 0.02)) == 0.01
+    assert annules == [5]
+
+
+def test_appel_rapide_non_relance_et_erreur_transmise():
+    appels = []
+
+    async def rate():
+        appels.append(1)
+        raise RuntimeError("quota")
+
+    try:
+        asyncio.run(extraction.relancer_si_lent(rate, 1))
+        assert False
+    except RuntimeError as e:
+        assert str(e) == "quota" and len(appels) == 1
+
+
 def test_contenu_invente_signale():
     fiches = _fiches()
     fiches[0]["description"] = "Une équipe pluridisciplinaire coordonnera les initiatives écologiques"
@@ -207,6 +257,27 @@ def test_agent_refuse_un_texte_invente():
     assert rapport["fiches"][0]["budget"] == "40000"
     assert rapport["fiches"][0]["description"] == _fiches()[0]["description"]
     assert rapport["restantes"] == [] and len(rapport["journal"]) == 1
+
+
+def test_description_assemblee_acceptee():
+    source = controls.Source(extraction.marquer_blocs([(1, "Programme 2027\nBd de France pour 700 ml (CSM), ECM : 3m3/j\nTravaux 5 220 000 €\nLinéaire de 1,9 km\n(pour\nmémoire)")]))
+    justes = ("2027. Pour 700 ml (CSM), ECM : 3m3/j", "Linéaire de 1,9 km ; Travaux : 5 220 000 € (pour mémoire)")
+    faux = ("2027. Remplacement complet des canalisations anciennes", "Travaux : 9 999 999 €", "Accord du préfet obtenu (2027)")
+    assert all(source.fidelite(t) >= controls.SEUIL_FIDELITE for t in justes)
+    assert all(source.fidelite(t) < controls.SEUIL_FIDELITE for t in faux)
+
+
+def test_agent_ne_peut_pas_effacer_un_montant_du_document():
+    texte = extraction.marquer_blocs([(1, "GST 1 Forage\nSonder le terrain 12 500 €\nRédiger le rapport")])
+    sa = {c: "" for c in extraction.CHAMPS_SOUS_ACTION}
+    fiche = {**_fiches()[0], "debut": 1, "fin": 1, "sous-actions": [{**sa, "titre": "Sonder le terrain", "description": "Coût : 12 500 € ; dépense validée par le bureau"}]}
+    atelier = agent.Atelier(controls.Source(texte), [fiche])
+
+    def corriger(description):
+        return atelier.executer({"outil": "modifier_sous_actions", "id": 0, "sous-actions": [{"titre": "Sonder le terrain", "description": description}]})
+
+    assert "12 500" in corriger("")
+    assert corriger("12 500 €") == "OK"
 
 
 def test_agent_ne_peut_pas_vider_les_sous_actions():

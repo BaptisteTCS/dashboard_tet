@@ -146,7 +146,7 @@ Dresser la liste complète et ordonnée de toutes les actions du document, avec 
 Règles
 1 Parcourir tout le document, de la première à la dernière page, et n’oublier aucune action. Ne jamais en inventer
 2 Les étapes, puces et sous-actions d’une action ne sont PAS des actions : ne pas les lister
-3 Une même action n’apparaît qu’une fois, même si elle figure aussi dans un sommaire ou un tableau récapitulatif
+3 Une même action n’apparaît qu’une fois, même si elle figure aussi dans un sommaire ou un tableau récapitulatif. Une fiche donne une seule action, même si elle couvre plusieurs numéros du récapitulatif : "repere" les contient alors tous ("GST 3 - GST 4")
 4 "debut" et "fin" sont les numéros des repères [[Page n]] ou [[Bloc n]] où l’action est décrite en détail, et non ceux du sommaire du document. "fin" inclut toute la fiche, même si elle déborde sur la page suivante
 5 "repere" est l’identifiant de l’action recopié tel qu’écrit dans le document, sans le titre (par exemple "Fiche Action n°1.1", "GST 12", "A.3"). Chaîne vide s’il n’y en a pas
 6 Respecter les libellés du document pour les axes et sous-axes. Sans libellé explicite, en créer un concis et fidèle au contenu
@@ -176,7 +176,7 @@ Actions à extraire (id | axe > sous-axe > titre)
 {liste}
 
 Champs de chaque fiche
-• "description" : ce que le document dit de l’action, recopié fidèlement, sans répéter le titre, les objectifs ni les sous-actions. "" s’il n’y a rien de plus
+• "description" : ce que le document dit de l’action, recopié fidèlement : d’abord le contexte ou l’état initial en entier, puis le contenu de l’action. Ne pas répéter le titre, les objectifs ni les sous-actions. "" s’il n’y a rien de plus
 • "sous-actions" : toutes les étapes, puces et opérations de mise en œuvre de l’action, dans l’ordre du document. [] s’il n’y en a pas. Pour chacune :
    - "titre" : le libellé de l’étape, court, recopié du document
    - "description" : uniquement ce que le document dit de cette étape précise, en plus de son titre. Souvent "" dans un texte à puces. Dans un tableau, y reprendre toutes les autres colonnes de la ligne qui n’ont pas leur propre champ (coût, gain, financement…), sous la forme "Colonne : valeur ; Colonne : valeur"
@@ -185,7 +185,7 @@ Champs de chaque fiche
 • "structure pilote" : l’organisme pilote (collectivité, "DDT", "Chambre d’agriculture"…)
 • "direction ou service pilote" : le service ou la direction interne à cette structure
 • "personne pilote" : uniquement des noms de personnes physiques
-• "budget" : le montant total de l’action en euros, entier sans séparateur (24000). Convertir les k€ et M€ ("160 k€" donne 160000). Un montant unique est le budget même s’il couvre une période ("50 k€ sur 2024 – 2026" donne 50000). "" si le montant est annuel ("15 k€ / an"), ou s’il y en a plusieurs sans total
+• "budget" : le montant total de l’action en euros, entier sans séparateur (24000). Convertir les k€ et M€ ("160 k€" donne 160000). Un montant unique est le budget même s’il couvre une période ("50 k€ sur 2024 – 2026" donne 50000). "" si le montant est annuel ("15 k€ / an"), ou s’il y en a plusieurs sans total. Le total est parfois écrit seulement dans le plan de financement. Entre HT et TTC, prendre le HT. Ne pas compter ce que le document dit hors du plan ou donné "pour mémoire"
 • "statut" : une valeur parmi {statuts}, sinon ""
 
 Règles
@@ -194,6 +194,10 @@ Règles
 3 Être exhaustif sur les sous-actions : une puce du document donne une sous-action. Avec deux niveaux de puces :
    - si les sous-puces sont elles-mêmes des opérations à mener, chacune est une sous-action et la puce parente est un intertitre (règle 4)
    - si elles ne font que préciser la puce parente (exemples, critères, points de vigilance), elles vont dans sa "description"
+   Juger une puce sur son contenu et non sur la phrase qui l’annonce. Une tâche à réaliser (localiser les surfaces, proposer des solutions, rédiger un référentiel) est une sous-action, même annoncée comme un objectif de l’étude. Un effet recherché (réduire le risque, améliorer le milieu), une motivation, un constat, un résultat attendu ou un exemple n’en est pas une : il va dans "description" ou "objectifs"
+   Si le document donne plusieurs listes d’opérations (par étape et par lieu), les garder toutes. Mais s’il reformule les mêmes tâches en objectifs puis en étapes, ne garder que les étapes
+   Dans une fiche à rubriques, une rubrique "Sous-action" remplie donne des sous-actions, en plus des étapes de la description
+   Sans liste d’étapes, les opérations distinctes d’un calendrier ou d’un détail de coûts donnent les sous-actions, une par opération. Avec une liste d’étapes, ces dates et ces coûts complètent la "description" de l’étape qu’ils concernent
 4 Quand les puces sont regroupées sous des intertitres, chaque puce reste une sous-action. L’intertitre n’en est pas une, sauf s’il n’a aucune puce. S’il indique une échéance ou une phase ("À court terme", "Phase 2"), le recopier au début de la "description" de chacune de ses puces
 5 Indicateurs, partenaires, moyens humains, financements et rubriques d’évaluation ne sont pas des sous-actions
 6 Ne jamais recopier un même passage dans plusieurs sous-actions. Un passage qui concerne toute l’action va dans la description de l’action. Seule exception : une valeur que le document répète lui-même à chaque ligne d’un tableau

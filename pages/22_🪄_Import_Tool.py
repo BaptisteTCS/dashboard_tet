@@ -108,6 +108,8 @@ Format de réponse attendu
 Précision
 • Une action suivie de plusieurs lignes [SA] est le format normal, pas un éclatement ni un doublon.
 • Une sous-action sans description, date ni pilote est normale : ces champs sont facultatifs.
+• Une "description" qui finit par « : » annonce la liste reprise en lignes [SA] : c’est normal, ne pas le signaler.
+• Un "titre" qui porte deux numéros vient d’une fiche du document commune à ces deux actions : ne pas le signaler.
 """
 
 LIGNES_PAR_BLOC = 25

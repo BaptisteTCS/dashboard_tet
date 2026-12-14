@@ -9,6 +9,7 @@ l'identique avec Gemini, Mistral et Albert.
 """
 
 import json
+import re
 
 from utils.import_plan_controls import SEUIL_FIDELITE, TYPES, Anomalie, Source, compacter, controler, titre_nu, valeur_introuvable
 from utils.import_plan_extraction import CHAMPS_FICHE, demander_json, nettoyer_fiche, nettoyer_sous_actions
@@ -43,6 +44,7 @@ Règles
 1 Lire la fiche et le passage du document avant de corriger
 2 Recopier le document, ne jamais reformuler ni inventer. Une correction absente du document est refusée
 3 Un contenu absent du document est remplacé par ce que le document dit vraiment. Ne le vider ("") que si le document ne dit rien
+   Ne corriger que le passage fautif : garder tels quels les coûts, dates, quantités et autres textes justes de la même fiche
 4 Si plusieurs sous-actions partagent une description, la laisser à celle qu'elle concerne vraiment, sinon à aucune
 5 Un identifiant signalé comme manquant peut être un simple renvoi ou un autre niveau du plan : vérifier, puis classer
 6 Ne toucher qu'aux fiches concernées par les anomalies
@@ -120,6 +122,22 @@ class Atelier:
                 return f"REFUSÉ : {champ} « {valeur} » introuvable dans le document. Mettre \"\" si l'information n'y est pas"
         return None
 
+    def _refus_de_perte(self, fiche: dict, avant: list[str], apres: list[str]) -> str | None:
+        """Une correction ne doit pas effacer un coût ou une date qui figure bien dans les pages de la fiche."""
+        if fiche.get("debut") is None:
+            return None
+
+        def nombres(textes) -> dict[str, str]:
+            trouves = re.findall(r"\d+(?:[ \u00a0\u202f]\d{3})*(?!\d)", "\n".join(textes))
+            return {re.sub(r"\D", "", n): n for n in trouves if len(re.sub(r"\D", "", n)) >= 3}
+
+        pages = nombres(self.source.blocs[n] for n in self.source.numeros if fiche["debut"] <= n <= fiche["fin"])
+        restants = nombres(apres)
+        perdus = [n for cle, n in nombres(avant).items() if cle in pages and cle not in restants]
+        if perdus:
+            return f"REFUSÉ : ces valeurs du document disparaîtraient : {', '.join(perdus)}. Les garder et ne corriger que le passage fautif"
+        return None
+
     def _candidate(self, **champs) -> dict:
         """Fiche ne contenant que les champs modifiés : on ne juge pas ce qui n'a pas bougé."""
         vide = {"titre": "", "repere": "", **{c: "" for c in CHAMPS_FICHE}, "sous-actions": []}
@@ -135,6 +153,8 @@ class Atelier:
         propres = nettoyer_fiche(demandes)
         nouveaux = {c: cell_text(demandes[c]) if c == "titre" else propres[c] for c in demandes}
         refus = self._refus(self._candidate(**{**nouveaux, "repere": fiche.get("repere", "")}))
+        textes = [c for c in ("description", "objectifs") if c in nouveaux]
+        refus = refus or self._refus_de_perte(fiche, [fiche[c] for c in textes], [nouveaux[c] for c in textes])
         if refus:
             return refus
         changes = [c for c in nouveaux if nouveaux[c] != fiche.get(c)]
@@ -153,7 +173,9 @@ class Atelier:
         avant = len(fiche["sous-actions"])
         if len(nouvelles) < avant / 2:
             return f"REFUSÉ : la liste passerait de {avant} à {len(nouvelles)} sous-actions. Renvoyer la liste complète"
-        refus = self._refus(self._candidate(**{"sous-actions": nouvelles}))
+        refus = self._refus(self._candidate(**{"sous-actions": nouvelles})) or self._refus_de_perte(
+            fiche, *([f"{sa['titre']}\n{sa['description']}" for sa in liste] for liste in (fiche["sous-actions"], nouvelles))
+        )
         if refus:
             return refus
         if nouvelles != fiche["sous-actions"]:
