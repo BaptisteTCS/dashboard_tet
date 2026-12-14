@@ -49,14 +49,12 @@ def test_dedupe_garde_la_premiere_et_l_ordre():
 
 def test_controles_signalent_les_vrais_doublons():
     df = pd.DataFrame([
-        _ligne("GST 3"), _ligne("GST 3", "x", "Même texte"), _ligne("GST 3", "y", "Même texte"),
         _ligne("GST 4"), _ligne("GST 4"), _ligne("GST 4", "z"), _ligne("GST 4", "Z"),
         _ligne(""), _ligne("Absente", "w"),
     ])
     assert ipr.controles_structure(df) == [
         "Actions en double : « GST 4 »",
         "Sous-actions en double dans : « GST 4 »",
-        "Même description sur plusieurs sous-actions de : « GST 3 »",
         "Sous-actions sans action parente : « w »",
         "Lignes sans titre : 1",
     ]

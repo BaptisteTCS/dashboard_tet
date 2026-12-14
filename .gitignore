@@ -30,4 +30,5 @@ data/verify_classification_volet_ges/
 
 # Reprises d'analyse de l'import tool (texte source + résultats intermédiaires)
 data/import_tool_cache/
+data/import_tool_cache_ancien/
 

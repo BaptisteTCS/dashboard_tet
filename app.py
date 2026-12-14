@@ -46,6 +46,7 @@ pages = {
         st.Page("pages/51_comparaison_mobilisation.py", title="Comparaison notes mobilisation", icon="⚖️"),
         st.Page("pages/46_retour_utilisateurs.py", title="Retours utilisateurs", icon="💬"),
         st.Page("pages/47_features.py", title="Features", icon="🕸️"),
+        st.Page("pages/53_import_tool_ancien.py", title="Import Tool (ancien)", icon="🕰️"),
         st.Page("pages/50_programme_tete.py", title="Programme TETE", icon="🎓", url_path="programme-tete"),
     ],
 }

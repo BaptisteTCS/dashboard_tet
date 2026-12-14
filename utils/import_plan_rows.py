@@ -130,7 +130,6 @@ def controles_structure(df: pd.DataFrame, avec_sous_axes: bool = True) -> list[s
     sans_axe, sans_sous_axe, orphelines = [], [], []
     actions: dict[tuple, int] = {}
     sa_titres: dict[tuple, int] = {}
-    sa_descriptions: dict[tuple, int] = {}
     libelles: dict[tuple, str] = {}
 
     for _, row in df.iterrows():
@@ -142,9 +141,6 @@ def controles_structure(df: pd.DataFrame, avec_sous_axes: bool = True) -> list[s
                 orphelines.append(cell_text(row.get(COL_SOUS_ACTION)))
             cle = (parent, _key(row.get(COL_SOUS_ACTION)))
             sa_titres[cle] = sa_titres.get(cle, 0) + 1
-            if _key(row.get("description")):
-                cle = (parent, _key(row.get("description")))
-                sa_descriptions[cle] = sa_descriptions.get(cle, 0) + 1
             continue
         if not titre:
             sans_titre += 1
@@ -161,7 +157,6 @@ def controles_structure(df: pd.DataFrame, avec_sous_axes: bool = True) -> list[s
     constats = [
         ("Actions en double", repetes(actions, lambda k: k)),
         ("Sous-actions en double dans", repetes(sa_titres, lambda k: k[0])),
-        ("Même description sur plusieurs sous-actions de", repetes(sa_descriptions, lambda k: k[0])),
         ("Sous-actions sans action parente", orphelines),
         ("Actions sans axe", sans_axe),
         ("Actions sans sous-axe", sans_sous_axe),
