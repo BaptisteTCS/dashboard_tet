@@ -20,6 +20,17 @@ import re
 import nest_asyncio
 from openpyxl import load_workbook
 from openai import AsyncOpenAI
+
+from utils.import_plan_rows import (
+    cell_text,
+    controles_structure,
+    count_rows,
+    dedupe_sous_actions,
+    df_to_compact_text,
+    fill_empty_text,
+    is_sous_action,
+)
+
 nest_asyncio.apply()
 
 try:
@@ -449,7 +460,10 @@ Vous êtes un auditeur qualité spécialisé dans les plans d’actions de trans
 Contexte
 On vous fournit une extraction déjà structurée avec les éléments suivants :
 "axe", "sous-axe", "titre", "titre de la sous-action", "description", "objectifs", "structure pilote", "direction ou service pilote", "personne pilote", "budget", "statut", "date de début", "date de fin" s'ils sont disponibles.
-Les actions classiques ont "titre" rempli. Les sous-actions apparaissent comme des lignes séparées marquées [SA], avec "titre" vide et "titre de la sous-action" rempli.
+Chaque ligne commence par le titre de l'action. Une ligne qui commence par [SA] est une sous-action : elle commence par le titre de la sous-action et se rattache à la dernière action (ligne sans [SA]) qui la précède.
+
+Contrôles déjà effectués par le code, exacts et à ne pas recompter
+{controles}
 
 Voici la sortie à évaluer
 {reponse_ia}
@@ -476,8 +490,8 @@ Format de réponse attendu
 • Ne pas dépasser une dizaine de lignes.
 
 Précision
-• Les sous-actions apparaissent comme des lignes à part entière, avec "titre" vide et "titre de la sous-action" rempli.
-• Les actions classiques ont "titre" rempli et "titre de la sous-action" vide.
+• Une action suivie de plusieurs lignes [SA] est le format normal, pas un éclatement ni un doublon.
+• Une sous-action sans description, date ni pilote est normale : ces champs sont facultatifs.
 """
 
 prompt_enrich_sous_actions = """
@@ -509,6 +523,7 @@ Règles strictes
 6 Si une sous-action est trop générique ou introuvable dans le texte source, laisser tous les champs à "".
 7 Une personne pilote doit forcément être une personne physique et NE PEUT PAS être une direction ou service
 8 La description de la sous-action ne doit pas répéter le titre de la sous-action. Elle doit apporter des informations complémentaires. Si le titre est suffisant, laisser "description" à "".
+9 Ne jamais donner la même description à plusieurs sous-actions. Si un passage concerne l'action entière ou plusieurs sous-actions à la fois, ne le reprendre pour aucune d'elles.
 
 Liste des sous-actions à enrichir
 
@@ -613,95 +628,6 @@ def extract_text_from_excel(excel_file):
 
     except Exception as e:
         return f"Erreur lors de la lecture du fichier Excel : {str(e)}"
-
-def df_to_compact_text(df: pd.DataFrame, show_index: bool = True) -> str:
-    """Convertit un dataframe en texte compact pour l'envoyer à Gemini.
-    Gère deux formats : ancien (sous-actions en liste) et nouveau (titre de la sous-action en colonne)."""
-    cols_expected = ["axe", "sous-axe"]
-    for col in cols_expected:
-        if col not in df.columns:
-            raise ValueError(f"Colonne manquante dans le DataFrame : {col}")
-
-    has_sous_actions_list = "sous-actions" in df.columns
-    has_sous_action_col = "titre de la sous-action" in df.columns
-
-    # Pas de tri ni de reset_index : l'index affiché « | idx | » doit rester
-    # celui du DataFrame, c'est lui qui sert à rattacher scores et consolidations.
-    # L'ordre d'apparition est conservé (un tri alphabétique placerait « Axe 10 »
-    # avant « Axe 2 » et mélangerait les libellés issus du document).
-    df_sorted = df
-
-    parts = []
-
-    def add_segment(segment: str):
-        if not segment:
-            return
-        parts.append(segment.strip())
-
-    for axe in df_sorted["axe"].dropna().unique():
-        df_axe = df_sorted[df_sorted["axe"] == axe]
-        add_segment(f"{axe} :")
-
-        for sous_axe in df_axe["sous-axe"].dropna().unique():
-            df_sous_axe = df_axe[df_axe["sous-axe"] == sous_axe]
-            if str(sous_axe).strip():
-                add_segment(f"Sous axe {sous_axe} :")
-
-            for index_row, row in df_sous_axe.iterrows():
-                champs_action = []
-
-                titre = str(row.get("titre", "")).strip()
-                titre_sa = str(row.get("titre de la sous-action", "")).strip() if has_sous_action_col else ""
-                is_sous_action_row = has_sous_action_col and not titre and titre_sa
-
-                if is_sous_action_row:
-                    if show_index:
-                        champs_action.append(f"| {index_row} | [SA] {titre_sa}")
-                    else:
-                        champs_action.append(f"[SA] {titre_sa}")
-                elif titre:
-                    if show_index:
-                        champs_action.append(f"| {index_row} | {titre}")
-                    else:
-                        champs_action.append(f"{titre}")
-
-                desc = str(row.get("description", "")).strip()
-                if desc:
-                    champs_action.append(f"{desc}")
-
-                if has_sous_actions_list and not has_sous_action_col:
-                    sous_actions = row.get("sous-actions", None)
-                    if isinstance(sous_actions, (list, tuple)):
-                        sa_clean = [str(sa).strip() for sa in sous_actions if str(sa).strip()]
-                        if sa_clean:
-                            champs_action.append("" + "; ".join(sa_clean))
-                    elif isinstance(sous_actions, str) and sous_actions.strip():
-                        champs_action.append(f"{sous_actions.strip()}")
-
-                champs_optionnels = [
-                    ("objectifs", "Objectifs"),
-                    ("structure pilote", "Structure pilote"),
-                    ("direction ou service pilote", "Direction ou service pilote"),
-                    ("personne pilote", "Personne pilote"),
-                    ("budget", "Budget"),
-                    ("statut", "Statut"),
-                    ("date de début", "Date de début"),
-                    ("date de fin", "Date de fin"),
-                ]
-
-                for col, label in champs_optionnels:
-                    if col in df_sous_axe.columns:
-                        val = row.get(col, None)
-                        if pd.notna(val):
-                            val_str = str(val).strip()
-                            if val_str:
-                                champs_action.append(f"{label} {val_str}")
-
-                if champs_action:
-                    texte_action = "" + "; ".join(champs_action) + "."
-                    add_segment(texte_action)
-
-    return "\n".join(parts).strip()
 
 def build_ignore_directive(disabled_fields: list[str]) -> str:
     """Construit un bloc d'instruction prioritaire à préfixer aux prompts Gemini
@@ -921,12 +847,13 @@ def build_drive_filename(source_filename: str) -> str:
 
 def display_df_markdown(df: pd.DataFrame):
     """Affiche un dataframe en mode structuré (axes > sous-axes > actions et sous-actions)"""
+    df = fill_empty_text(df)
     has_sous_action_col = "titre de la sous-action" in df.columns
 
     axes = df["axe"].unique()
 
     for axe in axes:
-        st.markdown(f"### {axe}")
+        st.markdown(f"### {axe or '(axe non renseigné)'}")
 
         df_axe = df[df["axe"] == axe]
         sous_axes = df_axe["sous-axe"].unique()
@@ -938,13 +865,8 @@ def display_df_markdown(df: pd.DataFrame):
 
                 for _, row in df_sous_axe.iterrows():
                     titre = str(row.get("titre", "")).strip() if pd.notna(row.get("titre")) else ""
-                    titre_sa = ""
-                    if has_sous_action_col:
-                        titre_sa = str(row.get("titre de la sous-action", "")).strip() if pd.notna(row.get("titre de la sous-action")) else ""
-
-                    is_sous_action = has_sous_action_col and not titre and titre_sa
-
-                    if is_sous_action:
+                    if is_sous_action(row):
+                        titre_sa = cell_text(row.get("titre de la sous-action"))
                         sa_md = ""
                         sa_md += f"> **Sous-action :** {titre_sa}\n>\n"
 
@@ -1818,7 +1740,7 @@ def finalize_extracted_df(data, avec_sous_actions: bool, disabled_columns: list[
     if not avec_sous_axes:
         # Filet de sécurité : même si l'IA a rempli des sous-axes, le plan n'en a pas.
         df["sous-axe"] = ""
-    return df.reset_index(drop=True)
+    return fill_empty_text(df).reset_index(drop=True)
 
 
 def build_no_sous_axe_directive(settings: dict) -> str:
@@ -2056,7 +1978,7 @@ async def enrich_one(part: dict, state: dict) -> dict:
         global_idx = 0
         if "sous-actions" in df.columns:
             for df_idx, row in df.iterrows():
-                sous_actions = normalize_sous_actions_value(row.get("sous-actions", None))
+                sous_actions = dedupe_sous_actions(normalize_sous_actions_value(row.get("sous-actions", None)))
                 df.at[df_idx, "sous-actions"] = sous_actions
                 for sa_pos, sa_str in enumerate(sous_actions):
                     if sa_str:
@@ -2370,6 +2292,49 @@ def _step_intro(title: str, state: dict) -> None:
         st.caption(f"Traitement en parallèle — {details}")
 
 
+def run_quali_review(state: dict) -> None:
+    """Demande l'avis de l'IA sur le plan fusionné. Peut être relancé seul."""
+    settings = state.get("settings") or {}
+    merged = state.get("merged_obj")
+    if merged is None or len(merged) == 0:
+        state["quali_result"] = "Aucune action extraite."
+        state["quali_done"] = True
+        return
+
+    avec_sous_axes = bool(settings.get("avec_sous_axes", True))
+    n_actions, n_sous_actions = count_rows(merged)
+    controles = [f"{n_actions} actions et {n_sous_actions} sous-actions"]
+    controles += controles_structure(merged, avec_sous_axes) or ["Aucun doublon, aucune ligne sans titre"]
+    prompt = (
+        prompt_verif_quali
+        .replace("{consigne_numerotation}", QUALI_NUMEROTATION[numbering_mode(settings)])
+        .replace(
+            "{consigne_sous_axes}",
+            "" if avec_sous_axes
+            else " Le plan n'a volontairement pas de sous-axes : \"sous-axe\" est toujours vide, ne le signalez pas.",
+        )
+        .replace("{controles}", "\n".join(f"• {c}" for c in controles))
+        # En dernier : le texte du plan peut lui-même contenir des accolades.
+        .replace("{reponse_ia}", df_to_compact_text(merged, show_index=False))
+    )
+
+    with st.spinner("🌀 Étape 5/5 : analyse qualitative finale..."):
+        try:
+            quali_result, elapsed, tokens, co2 = asyncio.run(query_gemini(prompt, settings.get("model")))
+        except Exception as e:
+            traceback.print_exc()
+            quali_result, elapsed, tokens, co2 = f"Erreur lors de la vérification qualitative : {e}", 0, [0, 0], _blank_co2()
+    _add_tokens(state, tokens)
+    _add_co2(state, co2)
+    state["quali_result"] = quali_result
+    state["quali_done"] = True
+    co2_bit = f" | {_format_co2_mass(co2['kg'])}" if co2.get("calls") else ""
+    st.info(
+        f"✨ Vérifications finales : {float(elapsed):.1f}s | "
+        f"Entrée : {int(tokens[1] or 0):,} tokens | Sortie : {int(tokens[0] or 0):,} tokens{co2_bit}"
+    )
+
+
 def run_import_pipeline(state: dict, resuming: bool = False) -> dict:
     """Enchaîne les 5 étapes. Chaque partie est traitée en parallèle, puis fusionnée."""
     if state.get("final_done"):
@@ -2496,40 +2461,7 @@ def run_import_pipeline(state: dict, resuming: bool = False) -> dict:
     if not state.get("quali_done"):
         st.markdown("---")
         st.markdown("## ✅ Étape 5/5 : Vérifications finales")
-        merged = state.get("merged_obj")
-        if merged is None or len(merged) == 0:
-            state["quali_result"] = "Aucune action extraite."
-            state["quali_done"] = True
-        else:
-            async def _quali():
-                text = df_to_compact_text(merged, show_index=False)
-                return await query_gemini(
-                    prompt_verif_quali
-                    .replace("{consigne_numerotation}", QUALI_NUMEROTATION[numbering_mode(settings)])
-                    .replace(
-                        "{consigne_sous_axes}",
-                        "" if settings.get("avec_sous_axes", True)
-                        else " Le plan n'a volontairement pas de sous-axes : \"sous-axe\" est toujours vide, ne le signalez pas.",
-                    )
-                    .replace("{reponse_ia}", text or ""),
-                    settings.get("model"),
-                )
-
-            with st.spinner("🌀 Étape 5/5 : analyse qualitative finale..."):
-                try:
-                    quali_result, elapsed, tokens, co2 = asyncio.run(_quali())
-                except Exception as e:
-                    traceback.print_exc()
-                    quali_result, elapsed, tokens, co2 = f"Erreur lors de la vérification qualitative : {e}", 0, [0, 0], _blank_co2()
-            _add_tokens(state, tokens)
-            _add_co2(state, co2)
-            state["quali_result"] = quali_result
-            state["quali_done"] = True
-            co2_bit = f" | {_format_co2_mass(co2['kg'])}" if co2.get("calls") else ""
-            st.info(
-                f"✨ Vérifications finales : {float(elapsed):.1f}s | "
-                f"Entrée : {int(tokens[1] or 0):,} tokens | Sortie : {int(tokens[0] or 0):,} tokens{co2_bit}"
-            )
+        run_quali_review(state)
 
     state["final_done"] = True
     if not state.get("export_filename"):
@@ -2597,7 +2529,23 @@ def render_final_result(state: dict, upload_drive: bool = False, from_cache_view
         for err in (part.get("errors") or [])[:3]:
             st.caption(f"{part.get('label')} : {err}")
 
+    n_actions, n_sous_actions = count_rows(df)
+    anomalies = controles_structure(df, bool((state.get("settings") or {}).get("avec_sous_axes", True)))
+    st.markdown(f"**Contrôles automatiques** — {n_actions} actions, {n_sous_actions} sous-actions")
+    if anomalies:
+        st.warning("\n".join(f"- {a}" for a in anomalies))
+    else:
+        st.caption("Aucun doublon, aucune ligne sans titre, toutes les actions sont rattachées.")
+
     st.markdown(f"**Avis de l'IA** \n\n {state.get('quali_result') or ''}")
+    if st.button(
+        "Relancer l'avis de l'IA",
+        key=f"quali_{state['id']}",
+        help="Relit le plan tel qu'il est enregistré, sans refaire l'extraction.",
+    ):
+        run_quali_review(state)
+        save_import_cache(state)
+        st.rerun()
     tokens = state.get("tokens") or [0, 0]
     model_name = (state.get("settings") or {}).get("model")
     st.success(format_run_cost(model_name, tokens))
